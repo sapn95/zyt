@@ -133,7 +133,7 @@ jobs:
       - name: yamllint
         run: pipx run yamllint .
       - name: markdownlint
-        uses: DavidAnson/markdownlint-cli2-action@v25.0.0
+        uses: DavidAnson/markdownlint-cli2-action@v25.1.0
 
   secrets:
     name: secret scan
