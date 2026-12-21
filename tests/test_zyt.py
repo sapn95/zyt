@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -951,6 +952,54 @@ class Calendar(unittest.TestCase):
         # it says how many it left out and not a word about what they were
         self.assertIn("1 event left out", said.getvalue())
         self.assertNotIn("Social", said.getvalue())
+
+        # asked for the Spoon, the count goes into the answer and stderr stays
+        # empty, because the Spoon logs anything on stderr as a warning
+        counts = {}
+        with (
+            mock.patch.object(zyt.urllib.request, "urlopen", lambda *_a, **_kw: Fake()),
+            contextlib.redirect_stderr(io.StringIO()) as said,
+        ):
+            events = zyt.calendar_view(
+                self.settings(skipSubjects=["social event"]), 1790000000, 1790003600, token="a-token", counts=counts
+            )
+        self.assertEqual(len(events), 1)
+        self.assertEqual(counts, {"skipped": 1})
+        self.assertEqual(said.getvalue(), "")
+
+    def test_no_network_is_one_line_and_a_temporary_failure(self):
+        # what a lookup in a train without coverage raised on 20.12.2026
+        def offline(*_a, **_kw):
+            raise urllib.error.URLError(socket.gaierror(8, "nodename nor servname provided, or not known"))
+
+        for what, call in (
+            ("Graph", lambda: zyt.calendar_view(self.settings(), 1790000000, 1790003600, token="a-token")),
+            ("Entra", lambda: zyt._token_request(self.settings(), {"grant_type": "refresh_token"})),
+        ):
+            with (
+                self.subTest(what),
+                mock.patch.object(zyt.urllib.request, "urlopen", offline),
+                contextlib.redirect_stderr(io.StringIO()) as said,
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                call()
+            self.assertEqual(stopped.exception.code, zyt.EXIT_UNREACHABLE)
+            self.assertEqual(said.getvalue().count("\n"), 1)
+            self.assertIn(f"{what} not reachable", said.getvalue())
+            self.assertIn("nodename nor servname", said.getvalue())
+            self.assertNotIn("Traceback", said.getvalue())
+
+    def test_a_timeout_is_no_network_either(self):
+        def slow(*_a, **_kw):
+            raise TimeoutError("timed out")
+
+        with (
+            mock.patch.object(zyt.urllib.request, "urlopen", slow),
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit) as stopped,
+        ):
+            zyt.calendar_view(self.settings(), 1790000000, 1790003600, token="a-token")
+        self.assertEqual(stopped.exception.code, zyt.EXIT_UNREACHABLE)
 
     def test_the_newest_refresh_token_is_the_one_kept(self):
         stored = {"client": "old-refresh"}

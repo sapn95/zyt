@@ -38,6 +38,11 @@ from pathlib import Path
 # workflow refuses a tag that disagrees with either of them.
 VERSION = "1.0.0"
 
+# The exit code of a command that never got an answer from Entra or Graph: no
+# network, or none that reaches Microsoft. Only the next sync can wait that out,
+# so the Spoon logs it as information rather than as an error. 75 is EX_TEMPFAIL
+# in sysexits.h.
+EXIT_UNREACHABLE = 75
 HOME = Path.home()
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "zyt" / "rules.json"
 STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local" / "state") / "zyt"
@@ -1869,6 +1874,17 @@ def _token_request(settings: dict, form: dict) -> dict:
                 detail.get("error", error.code), (detail.get("error_description") or "").split(chr(10))[0]
             )
         ) from None
+    except OSError as error:
+        raise unreachable("Entra", error) from None
+
+
+def unreachable(what: str, error: OSError) -> SystemExit:
+    """One line on stderr and EXIT_UNREACHABLE, for a request that got no answer.
+    A traceback of a lookup that failed in the train says nothing the reason does
+    not, and the Spoon used to log the whole of it as an error."""
+    reason = getattr(error, "reason", None) or error
+    print(f"zyt: {what} not reachable: {reason}", file=sys.stderr)
+    return SystemExit(EXIT_UNREACHABLE)
 
 
 def sign_in(settings: dict) -> None:
@@ -1940,14 +1956,17 @@ def sign_in(settings: dict) -> None:
     keychain(settings["clientId"], answer["refresh_token"])
 
 
-def calendar_view(settings: dict, start: float, end: float, token=None) -> list:
+def calendar_view(settings: dict, start: float, end: float, token=None, counts=None) -> list:
     """The events between two moments, as epoch seconds. `calendarView` is the
     one that matters: it expands a recurring series into the occurrences that
     actually fall in the window, which the series itself does not say.
 
     Start, end, all-day flag, busy status and the answer given are all it asks
     for. A subject would say what the meeting is about, and the tracker only
-    needs to know that there was one."""
+    needs to know that there was one.
+
+    With a `counts` dict the number of events the skip list left out goes into
+    `counts["skipped"]`; without one it is said on stderr, for a person."""
     token = token or graph_token(settings)
     skipped_count = [0]
     query = urllib.parse.urlencode(
@@ -1977,6 +1996,8 @@ def calendar_view(settings: dict, start: float, end: float, token=None) -> list:
             raise SystemExit(
                 f"Graph refused the calendar: {error.code} {detail.get('code', '')} {detail.get('message', '')}"
             ) from None
+        except OSError as error:
+            raise unreachable("Graph", error) from None
         for event in body.get("value", []):
             # The subject decides here and goes no further. It is read to see
             # whether the hour is work at all, and what is handed on is times
@@ -2002,7 +2023,9 @@ def calendar_view(settings: dict, start: float, end: float, token=None) -> list:
                 }
             )
         url = body.get("@odata.nextLink")
-    if skipped_count[0]:
+    if counts is not None:
+        counts["skipped"] = skipped_count[0]
+    elif skipped_count[0]:
         print(
             f"zyt: {skipped_count[0]} event{'' if skipped_count[0] == 1 else 's'} left out by meetings.skipSubjects",
             file=sys.stderr,
@@ -2125,9 +2148,12 @@ def cmd_meetings(args) -> int:
     now = time.time()
     since = float(args.start) if args.start else now - float(args.hours) * 3600
     until = float(args.until_) if args.until_ else now + 3600
-    events = calendar_view(settings, since, until)
+    # For the Spoon the skip count rides in the answer. On stderr it was read as
+    # a warning, and a calendar with a team event in it warned on every sync.
+    counts = {} if args.json else None
+    events = calendar_view(settings, since, until, counts=counts)
     if args.json:
-        print(json.dumps({"events": events}))
+        print(json.dumps({"events": events, "skipped": counts["skipped"]}))
         return 0
     if not events:
         print("no events in that window")
