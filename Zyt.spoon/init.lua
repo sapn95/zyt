@@ -246,6 +246,10 @@ local COLOURS = {
 -- The least time between two rounds of asking the calendar, however often
 -- something asks for one.
 local SYNC_FLOOR = 300
+-- What `zyt meetings` exits with when Entra or Graph gave no answer at all
+-- (EXIT_UNREACHABLE in scripts/zyt). No network is no fault of the calendar,
+-- and the next round asks again.
+local SYNC_UNREACHABLE = 75
 
 local TRANSCRIPT_TAIL = 256 * 1024
 local TITLE_SECONDS = 300
@@ -938,6 +942,10 @@ function obj:syncWindow()
   local command = ("%q meetings --json --from %d --to %d"):format(self.cli, from, to)
   local task = hs.task.new("/bin/zsh", function(code, out, err)
     self.syncing = false
+    if code == SYNC_UNREACHABLE then
+      self.logger.i("zyt meetings: " .. (tostring(err):gsub("%s+$", "")))
+      return
+    end
     if code ~= 0 then
       self.logger.e("zyt meetings: " .. tostring(err ~= "" and err or out))
       return
