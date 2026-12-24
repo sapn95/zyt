@@ -1126,6 +1126,49 @@ class Rules(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 zyt.load_rules(path)
 
+    def test_a_number_that_cannot_be_one_is_a_message_too(self):
+        # The first three used to be laid out for ever by `capacity`, inside
+        # Hammerspoon when the menu asked for the report. The rest ended in a
+        # traceback, or in a week with no workday in it.
+        refused = [
+            ("maxBlockMinutes", {"maxBlockMinutes": 0, "breakMinutes": 0}),
+            ("maxBlockMinutes", {"maxBlockMinutes": -30}),
+            ("breakMinutes", {"breakMinutes": -300}),
+            ("maxBlockMinutes", {"maxBlockMinutes": "300"}),
+            ("maxBlockMinutes", {"maxBlockMinutes": 270.5}),
+            ("maxBlockMinutes", {"maxBlockMinutes": True}),
+            ("maxBlockMinutes", {"maxBlockMinutes": None}),
+            ("breakMinutes", {"breakMinutes": None}),
+            ("skipPrivateMinutes", {"skipPrivateMinutes": -1}),
+            ("skipPrivateMinutes", {"skipPrivateMinutes": "30"}),
+            ("workdays", {"workdays": "12345"}),
+            ("workdays", {"workdays": None}),
+            ("workdays", {"workdays": [1, 2, 8]}),
+            ("workdays", {"workdays": [0]}),
+            ("workdays", {"workdays": ["1"]}),
+            ("workdays", {"workdays": [True]}),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rules.json"
+            for key, report in refused:
+                path.write_text(json.dumps({"report": report}))
+                with self.subTest(report=report):
+                    with self.assertRaises(SystemExit) as said:
+                        zyt.load_rules(path)
+                    self.assertIn(f"report.{key} has to be", str(said.exception))
+
+    def test_the_numbers_a_day_can_be_laid_out_with_are_taken(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rules.json"
+            given = {"maxBlockMinutes": 1, "breakMinutes": 0, "skipPrivateMinutes": None, "workdays": [7, 1]}
+            path.write_text(json.dumps({"report": given}))
+            report = zyt.load_rules(path)["report"]
+            self.assertEqual({key: report[key] for key in given}, given)
+            # No break and a block of one minute still come to an end.
+            self.assertEqual(zyt.capacity(report), 13 * 60)
+            path.write_text(json.dumps({"report": {"skipPrivateMinutes": 0, "workdays": []}}))
+            self.assertEqual(zyt.load_rules(path)["report"]["workdays"], [])
+
 
 class DayView(unittest.TestCase):
     def test_a_single_day_has_its_own_title_and_no_week_leftover(self):

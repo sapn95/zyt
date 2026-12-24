@@ -193,18 +193,37 @@ def a_clock(path, label: str, value) -> int:
     return at
 
 
+def a_count(path, label: str, value, least: int) -> None:
+    """`value` as a whole number of minutes, `least` or more, or the file is
+    wrong and says so. `true` is no number here, although Python would count
+    with it."""
+    if type(value) is not int or value < least:
+        raise SystemExit(f"{path}: {label} has to be a whole number of minutes, {least} or more, not {value!r}")
+
+
 def check_window(path, report: dict) -> None:
     """Every time of day in the rules, before anything is worked out from
     them. `latest` may be null, which is a day with no closing time; everything
     else has to be a clock, and each pair has to end after it starts. Without
     this a typo is a silent answer: `""` or `0` read as no closing time at all,
-    and `"00:00"` closes the day before it opens and books nothing all week."""
+    and `"00:00"` closes the day before it opens and books nothing all week.
+
+    The numbers are read here as well, because they are worse than silent. A
+    block of no minutes never fills a day, so `capacity` lays it out for ever,
+    and the menu runs this command inside Hammerspoon and waits for it."""
     opens = a_clock(path, "report.earliest", report.get("earliest"))
     if report.get("latest") is not None:
         closes = a_clock(path, "report.latest", report.get("latest"))
         if closes <= opens:
             raise SystemExit(f"{path}: report.latest ({report['latest']}) is not after report.earliest")
     a_clock(path, "report.defaultStart", report.get("defaultStart"))
+    a_count(path, "report.maxBlockMinutes", report.get("maxBlockMinutes"), 1)
+    a_count(path, "report.breakMinutes", report.get("breakMinutes"), 0)
+    if report.get("skipPrivateMinutes") is not None:
+        a_count(path, "report.skipPrivateMinutes", report.get("skipPrivateMinutes"), 0)
+    workdays = report.get("workdays")
+    if not isinstance(workdays, list) or not all(type(day) is int and 1 <= day <= 7 for day in workdays):
+        raise SystemExit(f"{path}: report.workdays has to be a list of weekdays, 1 for Monday to 7, not {workdays!r}")
     given = report.get("daysOff")
     if given is None:
         given = []
