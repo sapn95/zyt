@@ -609,6 +609,25 @@ class Propose(unittest.TestCase):
         self.assertEqual(sum(booked.values()), 600)
         self.assertEqual(booked[dt.date(2026, 9, 14)], 120)
 
+    def test_a_day_with_no_start_of_its_own_opens_inside_the_window(self):
+        # Saturday's hours go to five workdays nobody worked on, which begin at
+        # `defaultStart`. That is 08:00 unless the rules say otherwise, and it
+        # used to be taken as it was: with a window that opens at 09:30 every
+        # one of those days was booked from 08:00.
+        report = {**REPORT, "earliest": "09:30", "fillEmptyDays": True}
+        blocks, booked, leftover = zyt.propose(week(sat=600), report)
+        self.assertEqual(leftover, 0)
+        self.assertEqual(sum(booked.values()), 600)
+        self.assertEqual(blocks[dt.date(2026, 9, 14)], [[9 * 60 + 30, 11 * 60 + 30]])
+        for day_blocks in blocks.values():
+            for start, _ in day_blocks:
+                self.assertGreaterEqual(start, 9 * 60 + 30)
+        self.assertEqual(zyt.anchor({"start": None}, report), 9 * 60 + 30)
+        # A default inside the window is where the day begins, as before.
+        self.assertEqual(zyt.anchor({"start": None}, {**REPORT, "fillEmptyDays": True}), 8 * 60)
+        # And one after the day has closed is no later than the closing time.
+        self.assertEqual(zyt.anchor({"start": None}, {**REPORT, "earliest": "05:00", "latest": "07:30"}), 7 * 60 + 30)
+
     def test_the_total_is_kept_to_the_minute(self):
         days = week(mon=463, tue=511, wed=0, thu=299, fri=612, sat=187, sun=44)
         _, booked, leftover = zyt.propose(days, REPORT)
