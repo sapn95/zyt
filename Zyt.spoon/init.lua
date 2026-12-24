@@ -27,9 +27,9 @@ local repo = require("zyt.repo")
 local tracker = require("zyt.tracker")
 local totals = require("zyt.totals")
 local learned = require("zyt.learned")
-local guard = require("zyt.guard")
 local meetings = require("zyt.meetings")
 local transcript = require("zyt.transcript")
+local guard = require("zyt.guard")
 
 local HOME = os.getenv("HOME")
 
