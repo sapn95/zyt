@@ -30,6 +30,7 @@ local learned = require("zyt.learned")
 local files = require("zyt.files")
 local meetings = require("zyt.meetings")
 local transcript = require("zyt.transcript")
+local guard = require("zyt.guard")
 
 local HOME = os.getenv("HOME")
 
@@ -197,13 +198,28 @@ function obj:loadRules()
   end
 end
 
+-- What a repeating timer calls. The error it would have raised goes to the
+-- console under this Spoon's name, with the line it came from.
+function obj:guarded(what, body)
+  return guard.guarded(body, function(err)
+    self.logger.e(what .. " failed: " .. err)
+  end)
+end
+
 function obj:armTimer()
   if self.timer then
     self.timer:stop()
   end
-  self.timer = hs.timer.doEvery(self.rules.tickSeconds, function()
+  -- Not `doEvery`. That is a timer Hammerspoon stops for good the first time
+  -- its callback raises, and the tick is what notices that somebody has gone:
+  -- without it a segment only moves when another application comes to the
+  -- front, and the minutes away are counted. The third argument is
+  -- `continueOnError`, so a tick that raises is one tick lost and not all of
+  -- them.
+  local tick = self:guarded("the tick", function()
     self:tick()
   end)
+  self.timer = hs.timer.new(self.rules.tickSeconds, tick, true):start()
 end
 
 -- ---------------------------------------------------------------------------
@@ -470,7 +486,12 @@ end
 
 function obj:observe(now)
   local app, title, bundle = focused()
-  local idle = hs.host.idleTime()
+  -- `idleTime` asks IOKit and raises when it cannot. No answer is read as no
+  -- idle time, which the next tick puts right.
+  local measured, idle = pcall(hs.host.idleTime)
+  if not measured then
+    idle = nil
+  end
   local signal = self:signal()
   local away, awaySince = tracker.presence(self.state, now, {
     idle = idle,
@@ -1161,13 +1182,14 @@ function obj:keepBoardFresh(when)
   end
   self:stopBoardRefresh()
   self.boardWhen = when
-  self.boardTimer = hs.timer.doEvery(BOARD_REWRITE_SECONDS, function()
+  local redraw = self:guarded("the board redraw", function()
     local out, ok = hs.execute(self:boardCommand(self.boardWhen, " --no-open"), true)
     if not ok then
       self:stopBoardRefresh()
       self:complain("the board stopped redrawing: " .. tostring(out))
     end
   end)
+  self.boardTimer = hs.timer.new(BOARD_REWRITE_SECONDS, redraw, true):start()
 end
 
 --- Stop redrawing. The command line asks for this when it writes a snapshot
@@ -1382,9 +1404,10 @@ function obj:start()
       self.syncSoon = nil
       self:syncWindow()
     end)
-    self.syncTimer = hs.timer.doEvery(self.rules.meetings.syncHours * 3600, function()
+    local sync = self:guarded("the calendar sync", function()
       self:syncWindow()
     end)
+    self.syncTimer = hs.timer.new(self.rules.meetings.syncHours * 3600, sync, true):start()
   end
   local previousShutdown = hs.shutdownCallback
   hs.shutdownCallback = function()
