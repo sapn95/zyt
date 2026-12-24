@@ -686,7 +686,7 @@ end
 function obj:saveLearned()
   local ok, err = writeAtomically(self.statePath .. "/learned.json", hs.json.encode(self.learned, true))
   if not ok then
-    self:complain("could not save the answer: " .. tostring(err))
+    self:complain("could not save the answers: " .. tostring(err))
   end
 end
 
@@ -850,6 +850,7 @@ function obj:append(row)
     self:complain("could not write a row: " .. tostring(err))
   end
   self.rows = nil
+  return ok
 end
 
 function obj:persistOpen()
@@ -1034,7 +1035,7 @@ function obj:syncMeetings(payload)
   end
   local written = 0
   for _, piece in ipairs(add) do
-    self:append({
+    local reached = self:append({
       start = clock.iso(piece.start),
       finish = clock.iso(piece.finish),
       seconds = piece.seconds,
@@ -1042,6 +1043,12 @@ function obj:syncMeetings(payload)
       source = meetings.SOURCE,
       app = "calendar",
     })
+    -- Only a row that reached the disk is counted, and the first one that did
+    -- not is the last one tried: the rest would each say the same thing, and
+    -- the next sync finds them still missing.
+    if not reached then
+      break
+    end
     written = written + piece.seconds
   end
   if written > 0 or removed > 0 then
