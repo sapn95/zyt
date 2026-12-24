@@ -27,6 +27,7 @@ local repo = require("zyt.repo")
 local tracker = require("zyt.tracker")
 local totals = require("zyt.totals")
 local learned = require("zyt.learned")
+local files = require("zyt.files")
 local meetings = require("zyt.meetings")
 local transcript = require("zyt.transcript")
 
@@ -140,29 +141,20 @@ local function ensureDirectory(path)
   end
 end
 
+-- The writing itself is in zyt/files.lua, where a write that fails can be
+-- staged and specced. A caller that gets nil back still has the file it had,
+-- and has something to say.
 local function writeAtomically(path, contents)
-  local temporary = path .. ".tmp"
-  local file, err = io.open(temporary, "w")
-  if not file then
-    return nil, err
-  end
-  file:write(contents)
-  file:close()
-  return os.rename(temporary, path)
+  return files.replace(path, contents, files.fs)
 end
 
 local function appendLine(path, line, header)
   local size = hs.fs.attributes(path, "size") or 0
-  local file, err = io.open(path, "a")
-  if not file then
-    return nil, err
-  end
+  local text = line .. "\n"
   if size == 0 then
-    file:write(header, "\n")
+    text = header .. "\n" .. text
   end
-  file:write(line, "\n")
-  file:close()
-  return true
+  return files.append(path, text, files.fs)
 end
 
 local function isoLocal(t)
@@ -692,7 +684,10 @@ function obj:loadLearned()
 end
 
 function obj:saveLearned()
-  writeAtomically(self.statePath .. "/learned.json", hs.json.encode(self.learned, true))
+  local ok, err = writeAtomically(self.statePath .. "/learned.json", hs.json.encode(self.learned, true))
+  if not ok then
+    self:complain("could not save the answer: " .. tostring(err))
+  end
 end
 
 --- Zyt:forget([key, session])
@@ -860,7 +855,13 @@ end
 function obj:persistOpen()
   local path = self.statePath .. "/open.json"
   if self.state.open then
-    writeAtomically(path, hs.json.encode(self.state.open))
+    local ok, err = writeAtomically(path, hs.json.encode(self.state.open))
+    -- Every tick comes through here. A disk that is full is said once and not
+    -- every half minute; the first write that works again clears it.
+    if not ok and not self.openUnwritten then
+      self:complain("could not write the running segment: " .. tostring(err))
+    end
+    self.openUnwritten = not ok
   else
     os.remove(path)
   end
@@ -1013,7 +1014,13 @@ function obj:syncMeetings(payload)
     end
     -- Written whole and renamed into place, so a file that is read while this
     -- happens is either the old one or the new one.
-    writeAtomically(path, table.concat(kept, "\n") .. "\n")
+    local rewritten, err = writeAtomically(path, table.concat(kept, "\n") .. "\n")
+    if not rewritten then
+      -- The record is as it was, with those rows still in it. The next sync
+      -- finds them again and takes them out then.
+      self:complain("could not rewrite the record: " .. tostring(err))
+      removed = 0
+    end
     self.rows = nil
   end
   -- The days off travel in a file of their own, because they are no hours:
@@ -1021,7 +1028,10 @@ function obj:syncMeetings(payload)
   local known = readJSON(self.statePath .. "/days-off.json")
   local days =
     meetings.mergeDaysOff(type(known) == "table" and known.days or {}, meetings.daysOff(body.events or {}), from, to)
-  writeAtomically(self.statePath .. "/days-off.json", hs.json.encode({ days = days }, true))
+  local saved, err = writeAtomically(self.statePath .. "/days-off.json", hs.json.encode({ days = days }, true))
+  if not saved then
+    self:complain("could not write the days off: " .. tostring(err))
+  end
   local written = 0
   for _, piece in ipairs(add) do
     self:append({
@@ -1167,7 +1177,10 @@ end
 function obj:openRules()
   ensureDirectory(self.configPath:match("^(.*)/[^/]+$"))
   if not hs.fs.attributes(self.configPath, "mode") then
-    writeAtomically(self.configPath, "{\n}\n")
+    local ok, err = writeAtomically(self.configPath, "{\n}\n")
+    if not ok then
+      self:complain("could not create the rules file: " .. tostring(err))
+    end
   end
   hs.execute(("open %q"):format(self.configPath))
 end
