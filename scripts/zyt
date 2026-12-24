@@ -517,12 +517,17 @@ def capacity(report: dict, busy: list = ()) -> int:
 
 def anchor(summary: dict, report: dict) -> int:
     """Where the first block starts: the real start when it fits, rounded down
-    to five minutes and kept inside the window."""
+    to five minutes and kept inside the window.
+
+    A day with no start of its own begins at `defaultStart`, and that is kept
+    inside the window as well. The two are set apart in the rules, so a window
+    that opens later than the default was booked from before it opened."""
     start = summary["start"]
     if start is None:
-        return minutes(report["defaultStart"])
-    at = start.hour * 60 + start.minute
-    at -= at % 5
+        at = minutes(report["defaultStart"])
+    else:
+        at = start.hour * 60 + start.minute
+        at -= at % 5
     return min(max(at, minutes(report["earliest"])), latest_minute(report))
 
 
